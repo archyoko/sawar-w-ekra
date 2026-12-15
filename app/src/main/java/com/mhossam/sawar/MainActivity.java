@@ -61,7 +61,7 @@ public class MainActivity extends Activity {
       if (checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) {
         File dir = new File(getCacheDir(), "shots"); dir.mkdirs();
         File f = new File(dir, "shot_" + System.currentTimeMillis() + ".jpg");
-        photoUri = FileProvider.getUriForFile(this, "com.mhossam.sawar.files", f);
+        photoUri = FileProvider.getUriForFile(this, getPackageName() + ".files", f);
         Intent cam = new Intent(MediaStore.ACTION_IMAGE_CAPTURE);
         cam.putExtra(MediaStore.EXTRA_OUTPUT, photoUri);
         cam.addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
