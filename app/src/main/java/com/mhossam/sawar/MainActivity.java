@@ -1,6 +1,15 @@
 package com.mhossam.sawar;
 
 import android.Manifest;
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
+import android.graphics.Rect;
+import android.util.Base64;
+import com.google.mlkit.vision.common.InputImage;
+import com.google.mlkit.vision.text.Text;
+import com.google.mlkit.vision.text.TextRecognition;
+import com.google.mlkit.vision.text.TextRecognizer;
+import com.google.mlkit.vision.text.latin.TextRecognizerOptions;
 import android.app.AlertDialog;
 import android.os.Build;
 import android.provider.Settings;
@@ -73,7 +82,39 @@ public class MainActivity extends Activity {
   // ---------- التحديث من جوه التطبيق ----------
   class Bridge {
     @JavascriptInterface public String version() { return versionName(); }
+    // قراية ML Kit (إنجليزي، على الموبايل من غير نت) وبيرجع السطور بأماكنها للصفحة
+    @JavascriptInterface public void mlkit(final int id, final String b64) {
+      new Thread(() -> {
+        try {
+          byte[] bytes = Base64.decode(b64, Base64.DEFAULT);
+          Bitmap bmp = BitmapFactory.decodeByteArray(bytes, 0, bytes.length);
+          if (bmp == null) { sendMl(id, null); return; }
+          TextRecognizer rec = TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS);
+          rec.process(InputImage.fromBitmap(bmp, 0))
+            .addOnSuccessListener(t -> {
+              try {
+                JSONArray arr = new JSONArray();
+                for (Text.TextBlock b : t.getTextBlocks()) for (Text.Line l : b.getLines()) {
+                  Rect r = l.getBoundingBox(); if (r == null) continue;
+                  JSONObject o = new JSONObject();
+                  o.put("t", l.getText()); o.put("x0", r.left); o.put("y0", r.top); o.put("x1", r.right); o.put("y1", r.bottom);
+                  Float c = null; try { c = l.getConfidence(); } catch (Throwable ignore) {}
+                  o.put("c", c == null ? 90 : Math.round(c * 100));
+                  arr.put(o);
+                }
+                sendMl(id, arr.toString());
+              } catch (Exception e) { sendMl(id, null); }
+              rec.close();
+            })
+            .addOnFailureListener(e -> { sendMl(id, null); rec.close(); });
+        } catch (Throwable e) { sendMl(id, null); }
+      }).start();
+    }
     @JavascriptInterface public void checkUpdate() { runOnUiThread(() -> MainActivity.this.checkUpdate(true)); }
+  }
+
+  private void sendMl(int id, String json) {
+    runOnUiThread(() -> web.evaluateJavascript("window.__mlkitDone&&window.__mlkitDone(" + id + "," + (json == null ? "null" : json) + ")", null));
   }
 
   private int versionCode() {
