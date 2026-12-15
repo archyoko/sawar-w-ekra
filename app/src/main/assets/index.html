@@ -131,11 +131,11 @@ function boxBlur(a,w,h,r){
    for(let y=0;y<h;y++){a[y*w+x]=s/(2*r+1);s+=t[Math.min(h-1,y+r+1)*w+x]-t[Math.max(0,y-r)*w+x]}}
  }
 }
-function prep(img,scale){
+function prep(img,scale,inv){
  const W=Math.round(img.width*scale),H=Math.round(img.height*scale);
  const c=document.createElement('canvas');c.width=W;c.height=H;
  const x=c.getContext('2d',{willReadFrequently:true});x.imageSmoothingQuality='high';
- x.filter='grayscale(1)';x.drawImage(img,0,0,W,H);x.filter='none';
+ x.filter='grayscale(1) blur('+(0.8*Math.max(1,scale))+'px)'+(inv?' invert(1)':'');x.drawImage(img,0,0,W,H);x.filter='none';
  const sw=Math.max(1,Math.round(W/4)),sh=Math.max(1,Math.round(H/4));
  const sc=document.createElement('canvas');sc.width=sw;sc.height=sh;
  const sx=sc.getContext('2d',{willReadFrequently:true});sx.imageSmoothingQuality='high';sx.drawImage(c,0,0,sw,sh);
@@ -156,6 +156,48 @@ function loadImg(file){
  return new Promise((ok,bad)=>{const img=new Image();img.onload=()=>ok(img);img.onerror=()=>bad(new Error('الصورة ماتفتحتش'));img.src=URL.createObjectURL(file)});
 }
 
+// بيقرا الصورة مرتين: مرة عادي (كلام غامق على فاتح) ومرة بعكس الألوان (كلام فاتح على غامق زي الشرايط الملونة والوضع الداكن)
+// وبياخد من كل سطر القراية الأوضح، وبيرمي الكلام العشوائي اللي بيطلع من الأيقونات
+const isAr=t=>(t.match(/[؀-ۿ]/g)||[]).length>(t.match(/[A-Za-z0-9]/g)||[]).length;
+function linesOf(d,src){
+ return (d.lines||[]).map(l=>{
+  let t=l.text.replace(/[‎‏‪-‮⁦-⁩]/g,'').trim();
+  if(!isAr(t))t=t.split(/\s+/).filter(w=>!(/[؀-ۿ]/.test(w)&&w.length<=2)).join(' ');
+  return {t,c:l.confidence,b:l.bbox,s:src,ar:isAr(t)};
+ }).filter(l=>l.c>=45&&l.t.replace(/[^\p{L}\p{N}]/gu,'').length>=2);
+}
+function mergeLines(A,B){
+ const cand=A.concat(B).sort((p,q)=>q.c*Math.min(1,q.t.length/6)-p.c*Math.min(1,p.t.length/6));
+ const acc=[];
+ for(const l of cand){
+  const {x0,y0,x1,y1}=l.b,ar=(x1-x0)*(y1-y0);
+  if(acc.some(m=>{if(m.s===l.s)return false;const B2=m.b;
+   const iw=Math.max(0,Math.min(x1,B2.x1)-Math.max(x0,B2.x0)),ih=Math.max(0,Math.min(y1,B2.y1)-Math.max(y0,B2.y0));
+   return iw*ih>0.3*Math.min(ar,(B2.x1-B2.x0)*(B2.y1-B2.y0))}))continue;
+  acc.push(l);
+ }
+ acc.sort((p,q)=>(p.b.y0+p.b.y1)-(q.b.y0+q.b.y1));
+ const rows=[];
+ for(const l of acc){
+  const cy=(l.b.y0+l.b.y1)/2,h=l.b.y1-l.b.y0,r=rows[rows.length-1];
+  if(r&&Math.abs(cy-r.cy)<0.5*Math.max(h,r.h))r.ls.push(l);else rows.push({cy,h,ls:[l]});
+ }
+ const text=rows.map(r=>{const ar=r.ls.filter(l=>l.ar).length>r.ls.length/2;
+  r.ls.sort((p,q)=>ar?q.b.x1-p.b.x1:p.b.x0-q.b.x0);return r.ls.map(l=>l.t).join('   ')}).join('\n');
+ const score=acc.reduce((s,l)=>s+l.c*l.t.length,0);
+ return {text,score};
+}
+async function readAt(w,img,scale,step){
+ say('بيقرا الكلام ('+step+')…',0);
+ const A=linesOf((await w.recognize(prep(img,scale,false))).data,0);
+ say('بيقرا الكلام الفاتح على الغامق ('+step+')…',0);
+ const B=linesOf((await w.recognize(prep(img,scale,true))).data,1);
+ return mergeLines(A,B);
+}
+function loadImg(file){
+ return new Promise((ok,bad)=>{const img=new Image();img.onload=()=>ok(img);img.onerror=()=>bad(new Error('الصورة ماتفتحتش'));img.src=URL.createObjectURL(file)});
+}
+
 async function run(file){
  if(!file)return;
  $('prev').src=URL.createObjectURL(file);$('prev').style.display='block';
@@ -165,18 +207,15 @@ async function run(file){
   const big=Math.max(img.width,img.height);
   const s1=Math.min(1,2200/big);
   const w=await getWorker($('lang').value);
-  say('بيقرا الكلام…',0);
-  // درجة القراية: ثقة المحرك، وصفر لو طلع كلام قليل أوي (الصفحة الفاضية بتاخد ثقة عالية على الفاضي)
-  const score=d=>d.text.replace(/\s/g,'').length<20?0:d.confidence;
-  let best=(await w.recognize(prep(img,s1))).data;
-  // لو القراية مش واثقة (غالباً الخط صغير)، يكبّر الصورة ويقرا تاني وياخد الأحسن
+  let best=await readAt(w,img,s1,'1');
+  // لو الكلام قليل أو مش واضح (غالباً الخط صغير)، يكبّر الصورة ويقرا تاني وياخد الأحسن
   const s2=Math.min(s1*2,4000/big);
-  if(score(best)<85&&s2>s1*1.3){
-   say('بيكبّر الصورة ويقرا تاني عشان يدقق…',0);
-   const d2=(await w.recognize(prep(img,s2))).data;
-   if(score(d2)>score(best))best=d2;
+  const chars=best.text.replace(/\s/g,'').length;
+  if((chars<40||best.score/Math.max(1,chars)<75)&&s2>s1*1.3){
+   const r2=await readAt(w,img,s2,'2');
+   if(r2.score>best.score)best=r2;
   }
-  raw=best.text.replace(/[‎‏‪-‮⁦-⁩]/g,'').trim();
+  raw=best.text.trim();
   const r=applySkip(raw);
   $('txt').value=r.text;
   say(raw?('خلصت. راجع الكلام وانسخه.'+(r.n?' (اتشال '+r.n+' جملة من القائمة)':'')):'مالقيتش كلام واضح. جرب صورة أقرب وأوضح.',1);
