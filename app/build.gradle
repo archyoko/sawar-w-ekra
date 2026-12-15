@@ -3,7 +3,7 @@ def buildNum = (System.getenv('GITHUB_RUN_NUMBER') ?: '1') as Integer
 android {
   namespace 'com.mhossam.sawar'
   compileSdk 34
-  defaultConfig { applicationId 'com.mhossam.sawarwekra'; minSdk 24; targetSdk 34; versionCode buildNum; versionName "1.${buildNum}" }
+  defaultConfig { applicationId 'com.mhossam.sawarwekra2'; minSdk 24; targetSdk 34; versionCode buildNum; versionName "1.${buildNum}" }
   signingConfigs {
     stable {
       def ks = System.getenv('KEYSTORE_FILE')
