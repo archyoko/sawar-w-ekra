@@ -13,9 +13,21 @@ jobs:
         with: { distribution: temurin, java-version: '17' }
       - uses: gradle/actions/setup-gradle@v4
         with: { gradle-version: '8.7' }
+      # المفتاح الثابت: كل النسخ بتتمضي بيه عشان التحديث يتسطب فوق القديم
+      - name: Keystore
+        env: { KS: '${{ secrets.KEYSTORE_B64 }}' }
+        if: env.KS != ''
+        run: |
+          echo "$KS" | base64 -d > "$RUNNER_TEMP/sawar.jks"
+          echo "KEYSTORE_FILE=$RUNNER_TEMP/sawar.jks" >> "$GITHUB_ENV"
       - run: gradle :app:assembleDebug
+        env: { KEY_PASS: '${{ secrets.KEY_PASS }}' }
       - run: cp app/build/outputs/apk/debug/app-debug.apk SawarWEkra.apk
+      - uses: actions/upload-artifact@v4
+        if: github.ref != 'refs/heads/main'
+        with: { name: SawarWEkra, path: SawarWEkra.apk }
       - uses: softprops/action-gh-release@v2
+        if: github.ref == 'refs/heads/main'
         with:
           tag_name: v1.${{ github.run_number }}
           name: صوّر واقرا ${{ github.run_number }}

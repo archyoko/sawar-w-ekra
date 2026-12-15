@@ -4,6 +4,13 @@ android {
   namespace 'com.mhossam.sawar'
   compileSdk 34
   defaultConfig { applicationId 'com.mhossam.sawarwekra'; minSdk 24; targetSdk 34; versionCode buildNum; versionName "1.${buildNum}" }
+  signingConfigs {
+    stable {
+      def ks = System.getenv('KEYSTORE_FILE')
+      if (ks) { storeFile file(ks); storePassword System.getenv('KEY_PASS'); keyAlias 'sawar'; keyPassword System.getenv('KEY_PASS') }
+    }
+  }
+  buildTypes { debug { if (System.getenv('KEYSTORE_FILE')) signingConfig signingConfigs.stable } }
   compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
   androidResources { noCompress += ['js','wasm'] }
 }
