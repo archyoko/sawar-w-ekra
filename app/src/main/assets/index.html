@@ -55,9 +55,27 @@ textarea{width:100%;min-height:260px;border:2px solid var(--line);border-radius:
 .go{background:var(--band);color:#fff;flex:1 1 140px}
 .ghost{background:var(--soft);color:var(--ink);flex:1 1 140px}
 .tip{font-size:14px;opacity:.75;margin:0}
+.flt{background:var(--soft);border-radius:14px;padding:4px 16px}
+.flt summary{min-height:48px;display:flex;align-items:center;font-weight:700;cursor:pointer}
+.flt .add{display:flex;gap:8px;margin:6px 0 12px}
+.flt input{flex:1;min-height:48px;border:2px solid var(--line);border-radius:12px;padding:0 12px;font-size:16px;background:var(--bg);color:var(--ink);unicode-bidi:plaintext}
+.flt .add .btn{min-height:48px;padding:0 18px}
+#skipList{list-style:none;margin:0 0 12px;padding:0;display:grid;gap:8px}
+#skipList li{display:flex;align-items:center;gap:8px;background:var(--bg);border:1px solid var(--line);border-radius:12px;padding:6px 6px 6px 12px}
+#skipList li span{flex:1;unicode-bidi:plaintext;overflow-wrap:anywhere}
+#skipList li button{min-width:44px;min-height:44px;border:0;border-radius:10px;background:var(--soft);color:var(--ink);font-size:20px;cursor:pointer}
 </style>
 <main>
  <div class="stat" id="stat">جاهز. صوّر ورقة واضحة في نور كويس.<div class="bar"><i id="bar"></i></div></div>
+ <details class="flt" id="flt">
+  <summary>🚫 جمل متتقراش (<b id="skipCount">0</b>)</summary>
+  <p class="tip">أي جملة تحطها هنا هتتشال من الكلام في كل صورة. مش مهم التشكيل ولا الفرق بين أ وا، أو ة وه، أو ى وي.</p>
+  <div class="add">
+   <input id="skipIn" placeholder="اكتب الجملة هنا" enterkeyhint="done">
+   <button class="btn go" id="skipAdd" type="button">ضيف</button>
+  </div>
+  <ul id="skipList"></ul>
+ </details>
  <img id="prev" alt="الصورة اللي اخترتها">
  <section class="out">
   <textarea id="txt" placeholder="الكلام هيظهر هنا، وتقدر تعدّل فيه."></textarea>
@@ -116,11 +134,67 @@ async function run(file){
   const w=await getWorker($('lang').value);
   say('بيقرا الكلام…',0);
   const {data}=await w.recognize(c);
-  const t=data.text.trim();
-  $('txt').value=t;
-  say(t?'خلصت. راجع الكلام وانسخه.':'مالقيتش كلام واضح. جرب صورة أقرب وأوضح.',1);
+  raw=data.text.trim();
+  const r=applySkip(raw);
+  $('txt').value=r.text;
+  say(raw?('خلصت. راجع الكلام وانسخه.'+(r.n?' (اتشال '+r.n+' جملة من القائمة)':'')):'مالقيتش كلام واضح. جرب صورة أقرب وأوضح.',1);
  }catch(e){say('حصلت مشكلة: '+(e&&e.message||e),0)}
 }
+// ---- فلتر الجمل اللي متتقراش ----
+let raw='';
+let skip=[];
+try{skip=JSON.parse(localStorage.getItem('skip')||'[]')}catch{skip=[]}
+const save=()=>{try{localStorage.setItem('skip',JSON.stringify(skip))}catch{}};
+const MAP={'أ':'ا','إ':'ا','آ':'ا','ٱ':'ا','ى':'ي','ئ':'ي','ؤ':'و','ة':'ه','٠':'0','١':'1','٢':'2','٣':'3','٤':'4','٥':'5','٦':'6','٧':'7','٨':'8','٩':'9'};
+const DROP=/[ً-ٰٟـ‌-‏؜]/;
+// بيوحّد الحروف ويشيل التشكيل والمسافات الزيادة، وبيحتفظ بمكان كل حرف في النص الأصلي
+function norm(s){
+ let out='',idx=[],sp=true;
+ for(let i=0;i<s.length;i++){
+  let ch=s[i];
+  if(DROP.test(ch))continue;
+  if(/\s/.test(ch)){if(!sp){out+=' ';idx.push(i);sp=true}continue}
+  ch=(MAP[ch]||ch).toLowerCase();
+  out+=ch;idx.push(i);sp=false;
+ }
+ if(out.endsWith(' ')){out=out.slice(0,-1);idx.pop()}
+ return {out,idx};
+}
+function applySkip(text){
+ if(!text||!skip.length)return {text,n:0};
+ const {out,idx}=norm(text);
+ const cut=[];
+ for(const p of skip){
+  const q=norm(p).out;if(!q)continue;
+  let at=out.indexOf(q);
+  while(at!==-1){cut.push([idx[at],idx[at+q.length-1]+1]);at=out.indexOf(q,at+q.length)}
+ }
+ if(!cut.length)return {text,n:0};
+ cut.sort((a,b)=>b[0]-a[0]);
+ let t=text;for(const [a,b] of cut)t=t.slice(0,a)+t.slice(b);
+ t=t.split('\n').map(l=>l.replace(/[ \t]{2,}/g,' ').trim()).filter(l=>l).join('\n');
+ return {text:t,n:cut.length};
+}
+function drawSkip(){
+ const ul=$('skipList');ul.textContent='';
+ skip.forEach((p,i)=>{
+  const li=document.createElement('li');
+  const s=document.createElement('span');s.textContent=p;
+  const b=document.createElement('button');b.type='button';b.textContent='×';b.setAttribute('aria-label','شيل الجملة دي');
+  b.onclick=()=>{skip.splice(i,1);save();drawSkip();refilter()};
+  li.append(s,b);ul.append(li);
+ });
+ $('skipCount').textContent=skip.length;
+}
+function refilter(){if(raw)$('txt').value=applySkip(raw).text}
+$('skipAdd').onclick=()=>{
+ const v=$('skipIn').value.trim();if(!v)return;
+ if(!skip.some(p=>norm(p).out===norm(v).out))skip.push(v);
+ $('skipIn').value='';save();drawSkip();refilter();
+};
+$('skipIn').onkeydown=e=>{if(e.key==='Enter'){e.preventDefault();$('skipAdd').click()}};
+drawSkip();
+
 $('cam').onchange=e=>run(e.target.files[0]);
 $('pick').onchange=e=>run(e.target.files[0]);
 $('copy').onclick=async()=>{
@@ -128,7 +202,7 @@ $('copy').onclick=async()=>{
  try{await navigator.clipboard.writeText(t);say('اتنسخ ✓',1)}
  catch{$('txt').select();say('حدّد الكلام واضغط نسخ',1)}
 };
-$('clear').onclick=()=>{$('txt').value='';$('prev').style.display='none';say('جاهز.',0)};
+$('clear').onclick=()=>{$('txt').value='';raw='';$('prev').style.display='none';say('جاهز.',0)};
 }
 </script>
 </body>
